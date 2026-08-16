@@ -41,3 +41,21 @@ CREATE OR REPLACE TYPE BODY TIPO_USUARIO AS
         SELF.suscripcion := suscripcion;
         RETURN;
     END;
+
+    -- ========================================================
+    -- 3. METODO esta_vigente() - Ronny
+    -- ========================================================
+    MEMBER FUNCTION esta_vigente RETURN VARCHAR2 IS
+        v_fecha_fin DATE;
+    BEGIN
+        v_fecha_fin := ADD_MONTHS(SELF.suscripcion.fecha_inicio, SELF.suscripcion.duracion_meses);
+
+        IF SYSDATE <= v_fecha_fin THEN
+            RETURN 'VIGENTE';
+        ELSE
+            RETURN 'VENCIDA';
+        END IF;
+    END;
+
+END;
+/
