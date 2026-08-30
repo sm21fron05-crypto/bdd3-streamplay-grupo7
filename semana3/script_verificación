@@ -1,0 +1,139 @@
+-- ============================================================
+-- semana 3 - streamplay - verificacion de consistencia
+-- grupo 7 - base de datos iii
+-- objetivo: probar el punto 13 de la guia y el item del checklist
+-- "los datos son consistentes entre todas las estructuras del
+-- esquema (los mismos identificadores aparecen correctamente
+-- en ambas tablas)"
+-- ejecutar DESPUES de correr StreamPlay_Semana 2.sql completo
+-- ============================================================
+
+SET SERVEROUTPUT ON;
+SET LINESIZE 150;
+SET PAGESIZE 100;
+
+-- ============================================================
+-- 1. conteo general - cuantos contenidos y licencias hay
+-- ============================================================
+PROMPT ===== 1. conteo general =====
+SELECT
+    (SELECT COUNT(*) FROM TABLA_CONTENIDOS) AS total_contenidos,
+    (SELECT COUNT(*) FROM TABLA_LICENCIAS)  AS total_licencias
+FROM DUAL;
+
+-- ============================================================
+-- 2. unicidad de llaves primarias
+-- (si algo aparece con count > 1, hay un problema de integridad)
+-- ============================================================
+PROMPT ===== 2. duplicados en tabla_contenidos (no deberia haber filas) =====
+SELECT id, COUNT(*) AS repeticiones
+FROM TABLA_CONTENIDOS
+GROUP BY id
+HAVING COUNT(*) > 1;
+
+PROMPT ===== 2b. duplicados en tabla_licencias (no deberia haber filas) =====
+SELECT id_licencia, COUNT(*) AS repeticiones
+FROM TABLA_LICENCIAS
+GROUP BY id_licencia
+HAVING COUNT(*) > 1;
+
+-- ============================================================
+-- 3. referencias colgantes (dangling) en produccion
+-- esto debe salir VACIO en condiciones normales; si sale algo,
+-- significa que una licencia quedo apuntando a un contenido
+-- que ya no existe
+-- ============================================================
+PROMPT ===== 3. licencias con referencia colgante (deberia salir vacio) =====
+SELECT l.id_licencia, l.proveedor
+FROM TABLA_LICENCIAS l
+WHERE l.contenido_ref IS DANGLING;
+
+-- ============================================================
+-- 4. cruce de identificadores via DEREF
+-- muestra, para cada licencia, el id y titulo del contenido
+-- al que realmente apunta el REF. sirve para demostrar en vivo
+-- que el mismo id aparece correctamente relacionado en ambas
+-- tablas (pregunta 3 de la seccion 10 de la guia)
+-- ============================================================
+PROMPT ===== 4. cruce licencia -> contenido via deref =====
+SELECT
+    l.id_licencia,
+    l.proveedor,
+    DEREF(l.contenido_ref).id     AS id_contenido_referenciado,
+    DEREF(l.contenido_ref).titulo AS titulo_contenido,
+    DEREF(l.contenido_ref).tipo   AS tipo_contenido
+FROM TABLA_LICENCIAS l
+WHERE l.contenido_ref IS NOT DANGLING
+ORDER BY l.id_licencia;
+
+-- ============================================================
+-- 5. contenidos sin ninguna licencia asociada
+-- (no es un error por si mismo, pero es bueno saberlo para
+-- explicarlo en el informe si el docente pregunta)
+-- ============================================================
+PROMPT ===== 5. contenidos que no tienen ninguna licencia asociada =====
+SELECT c.id, c.titulo
+FROM TABLA_CONTENIDOS c
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM TABLA_LICENCIAS l
+    WHERE DEREF(l.contenido_ref).id = c.id
+);
+
+-- ============================================================
+-- 6. consistencia interna: cantidad_episodios() vs conteo real
+-- compara el metodo propio del objeto contra el conteo real de
+-- la coleccion anidada con TABLE(). deben coincidir siempre
+-- ============================================================
+PROMPT ===== 6. metodo cantidad_episodios() vs conteo real con table() =====
+SELECT
+    c.id,
+    c.titulo,
+    c.cantidad_episodios()                                   AS metodo_cantidad,
+    (SELECT COUNT(*) FROM TABLE(c.episodios) e)              AS conteo_real,
+    CASE
+        WHEN c.cantidad_episodios() = (SELECT COUNT(*) FROM TABLE(c.episodios) e)
+        THEN 'OK'
+        ELSE 'INCONSISTENTE'
+    END AS estado
+FROM TABLA_CONTENIDOS c
+ORDER BY c.id;
+
+-- ============================================================
+-- 7. reporte final tipo checklist - un solo resultado PASA/FALLA
+-- por cada regla, pensado para pegarlo directo en el informe
+-- final de integracion o mostrarlo en la defensa
+-- ============================================================
+PROMPT ===== 7. reporte final de consistencia (para el informe) =====
+SELECT 'Sin duplicados en TABLA_CONTENIDOS' AS regla,
+       CASE WHEN (SELECT COUNT(*) FROM (
+                    SELECT id FROM TABLA_CONTENIDOS
+                    GROUP BY id HAVING COUNT(*) > 1
+                 )) = 0 THEN 'PASA' ELSE 'FALLA' END AS resultado
+FROM DUAL
+UNION ALL
+SELECT 'Sin duplicados en TABLA_LICENCIAS',
+       CASE WHEN (SELECT COUNT(*) FROM (
+                    SELECT id_licencia FROM TABLA_LICENCIAS
+                    GROUP BY id_licencia HAVING COUNT(*) > 1
+                 )) = 0 THEN 'PASA' ELSE 'FALLA' END
+FROM DUAL
+UNION ALL
+SELECT 'Sin referencias colgantes (IS DANGLING)',
+       CASE WHEN (SELECT COUNT(*) FROM TABLA_LICENCIAS
+                  WHERE contenido_ref IS DANGLING) = 0
+            THEN 'PASA' ELSE 'FALLA' END
+FROM DUAL
+UNION ALL
+SELECT 'cantidad_episodios() coincide con TABLE() en todos los contenidos',
+       CASE WHEN (SELECT COUNT(*) FROM TABLA_CONTENIDOS c
+                  WHERE c.cantidad_episodios() !=
+                        (SELECT COUNT(*) FROM TABLE(c.episodios) e)) = 0
+            THEN 'PASA' ELSE 'FALLA' END
+FROM DUAL
+UNION ALL
+SELECT 'Todas las licencias tienen fecha_fin >= fecha_inicio',
+       CASE WHEN (SELECT COUNT(*) FROM TABLA_LICENCIAS
+                  WHERE fecha_fin < fecha_inicio) = 0
+            THEN 'PASA' ELSE 'FALLA' END
+FROM DUAL;
